@@ -1,7 +1,7 @@
 """Core-satellite dip buyer for the solana-bars-1h hourly replay.
 
 Design (chosen from dev-window backtests, not fitted to its endpoint):
-- Core: 60% of equity split evenly over the whole universe, bought on the
+- Core: 55% of equity split evenly over the whole universe, bought on the
   first tradable bar and held. This keeps most of buy-and-hold's upside in a
   rising window while leaving dry powder.
 - Satellite: every 6 bars, rank symbols by how far they have fallen over the
@@ -31,9 +31,9 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 import makefun_bars
 
-CORE_W = 0.60          # fraction of equity in the equal-weight core
-SAT_K = 2              # max satellite symbols
-SAT_W = 0.20           # satellite sleeve per symbol, fraction of equity
+CORE_W = 0.55          # fraction of equity in the equal-weight core
+SAT_K = 3              # max satellite symbols
+SAT_W = 0.13           # satellite sleeve per symbol, fraction of equity
 REBAL_EVERY = 6        # bars between satellite reviews
 FIRST_REBAL = 6        # first review, bars after trading opens
 MIN_DIP = 0.03         # trailing fall needed to qualify for the satellite
@@ -54,11 +54,17 @@ def dip_score(symbol):
     closes = history.get(symbol) or []
     if len(closes) < 2:
         return 0.0
-    lb = min(LOOKBACK, len(closes) - 1)
-    then = closes[-1 - lb]
-    if then <= 0:
-        return 0.0
-    return -(closes[-1] / then - 1.0)
+    # Blend the 24-bar and 12-bar falls: the shorter leg keeps a stale dip
+    # that has already bounced from qualifying on the long leg alone. In
+    # rolling 72h backtests this cut max drawdown versus the pure 24-bar
+    # measure at the same median margin over buy-and-hold.
+    score = 0.0
+    for lb, weight in ((LOOKBACK, 0.7), (12, 0.3)):
+        lb = min(lb, len(closes) - 1)
+        then = closes[-1 - lb]
+        if then > 0:
+            score += weight * -(closes[-1] / then - 1.0)
+    return score
 
 
 def buy_orders(state, wants):
